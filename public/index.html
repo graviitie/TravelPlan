@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sun Travel – วางแผนเที่ยว</title>
+  <meta name="description" content="วางแผนทริป ปักหมุดที่เที่ยวรายวัน ดูงบประมาณ หารค่าใช้จ่าย และนำทางด้วย Google Maps">
+  <meta name="theme-color" content="#0f766e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-view="plan">
+
+<header class="topbar">
+  <div class="brand"><span class="sun">☀</span><span class="brand-text"> Sun<b>Travel</b></span></div>
+  <select id="tripSelect" aria-label="เลือกทริป"></select>
+  <button class="sync-btn" id="syncBtn" data-action="share">👥 <span>แชร์</span></button>
+  <div class="menu-anchor">
+    <button class="icon-btn" id="tripMenuBtn" data-action="trip-menu" aria-label="เมนูทริป">⋯</button>
+    <div class="menu" id="tripMenu" hidden>
+      <button data-action="new-trip">➕ สร้างทริปใหม่</button>
+      <button data-action="edit-trip">✏️ แก้ไขข้อมูลทริป</button>
+      <button data-action="share">👥 แชร์ / ซิงก์ออนไลน์</button>
+      <button data-action="export-trip">📤 ส่งออกไฟล์ทริป (.json)</button>
+      <button data-action="import-trip">📥 นำเข้าไฟล์ทริป</button>
+      <hr>
+      <button data-action="delete-trip" class="danger-text">🗑️ ลบทริปนี้</button>
+    </div>
+  </div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+  <input type="file" id="fileInput" accept="image/*,application/pdf" multiple hidden>
+</header>
+
+<main class="layout">
+  <section class="panel" id="panel">
+    <nav class="top-tabs">
+      <button data-action="view" data-view="plan" class="active">🗓️ แผนเที่ยว</button>
+      <button data-action="view" data-view="budget">💰 งบ & หารเงิน</button>
+      <button data-action="view" data-view="check">🎒 เตรียมตัว</button>
+    </nav>
+    <div id="view-plan" class="view"></div>
+    <div id="view-budget" class="view"></div>
+    <div id="view-check" class="view"></div>
+  </section>
+
+  <section class="map-wrap" id="mapWrap">
+    <div id="map"></div>
+    <div class="day-filter" id="dayFilter"></div>
+    <div class="map-tools">
+      <button class="fab" data-action="map-fit" title="ดูทั้งหมด">⤢</button>
+      <button class="fab" data-action="map-locate" title="ตำแหน่งของฉัน">◎</button>
+    </div>
+  </section>
+</main>
+
+<nav class="bottom-nav">
+  <button data-action="view" data-view="plan" class="active"><span class="ic">🗓️</span>แผนเที่ยว</button>
+  <button data-action="view" data-view="map"><span class="ic">🗺️</span>แผนที่</button>
+  <button data-action="view" data-view="budget"><span class="ic">💰</span>งบ</button>
+  <button data-action="view" data-view="check"><span class="ic">🎒</span>เตรียมตัว</button>
+</nav>
+
+<!-- Place dialog -->
+<dialog id="placeDlg" class="sheet">
+  <form id="placeForm" novalidate>
+    <header class="sheet-head">
+      <h2 tabindex="-1" autofocus id="placeDlgTitle">เพิ่มที่เที่ยว</h2>
+      <button type="button" class="icon-btn" data-action="close-dlg" aria-label="ปิด">✕</button>
+    </header>
+    <div class="sheet-body">
+      <label>ชื่อสถานที่
+        <input name="pname" required placeholder="เช่น วัดพระธาตุดอยสุเทพ" autocomplete="off">
+      </label>
+
+      <div class="field">
+        <span class="lbl">ปักหมุดตำแหน่ง</span>
+        <div class="search-row">
+          <input id="locQuery" placeholder="ค้นหาชื่อ / วางลิงก์ Google Maps / พิกัด" autocomplete="off">
+          <button type="button" class="btn" data-action="loc-search">ค้นหา</button>
+        </div>
+        <ul id="locResults" class="results"></ul>
+        <div id="pickMap"></div>
+        <div class="pick-info">
+          <span id="pickInfo" class="muted sm"></span>
+          <span class="spacer"></span>
+          <button type="button" class="link" data-action="loc-me">📍 ตำแหน่งปัจจุบัน</button>
+          <button type="button" class="link" data-action="loc-clear">ล้างหมุด</button>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <label>วัน<select name="dayId"></select></label>
+        <label>เวลา<input type="time" name="time"></label>
+        <label>หมวด<select name="category"></select></label>
+        <label>ค่าใช้จ่ายประมาณ
+          <span class="amt-row"><input type="number" name="cost" min="0" step="any" inputmode="decimal" placeholder="0"><select name="cur" aria-label="สกุลเงิน"></select></span>
+          <span class="conv-hint" id="placeConv"></span>
+        </label>
+      </div>
+      <label>โน้ต
+        <textarea name="note" rows="2" placeholder="เช่น เปิด 08:00–17:00 / ต้องจองล่วงหน้า"></textarea>
+      </label>
+      <div class="field">
+        <span class="lbl">📎 ไฟล์แนบ (ตั๋ว / ใบจอง / รูป)</span>
+        <div id="placeFiles"></div>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" class="btn ghost danger-text" id="delPlaceBtn" data-action="del-place">ลบ</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost" data-action="close-dlg">ยกเลิก</button>
+      <button type="submit" class="btn primary">บันทึก</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Trip dialog -->
+<dialog id="tripDlg" class="sheet">
+  <form id="tripForm" novalidate>
+    <header class="sheet-head">
+      <h2 tabindex="-1" autofocus id="tripDlgTitle">ข้อมูลทริป</h2>
+      <button type="button" class="icon-btn" data-action="close-dlg" aria-label="ปิด">✕</button>
+    </header>
+    <div class="sheet-body">
+      <label>ชื่อทริป<input name="tname" required placeholder="เช่น ญี่ปุ่น โอซาก้า 5 วัน"></label>
+      <div class="grid2">
+        <label>วันเริ่มเดินทาง<input type="date" name="startDate"></label>
+        <label>จำนวนวัน<input type="number" name="days" min="1" max="60" value="3" inputmode="numeric"></label>
+        <label>งบประมาณทั้งทริป<input type="number" name="budget" min="0" step="any" inputmode="decimal" placeholder="0"></label>
+        <label id="peopleWrap">จำนวนคน<input type="number" name="people" min="1" value="1" inputmode="numeric"></label>
+        <label>สกุลเงินหลัก (ของงบ)<select name="currency"></select></label>
+        <label>สกุลเงินที่ปลายทาง<select name="localCurrency"></select></label>
+      </div>
+      <label id="rateWrap" hidden><span id="rateLabel">อัตราแลกเปลี่ยนเอง</span>
+        <input type="number" name="rateManual" min="0" step="any" inputmode="decimal" placeholder="อัตโนมัติ">
+        <span class="conv-hint" id="rateHint"></span>
+      </label>
+      <label>เดินทางหลักด้วย (ใช้คำนวณเวลาเดินทางและนำทาง)<select name="travelMode"></select></label>
+    </div>
+    <footer class="sheet-foot">
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost" data-action="close-dlg">ยกเลิก</button>
+      <button type="submit" class="btn primary">บันทึก</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Expense dialog -->
+<dialog id="expDlg" class="sheet">
+  <form id="expForm" novalidate>
+    <header class="sheet-head">
+      <h2 tabindex="-1" autofocus id="expDlgTitle">บันทึกค่าใช้จ่าย</h2>
+      <button type="button" class="icon-btn" data-action="close-dlg" aria-label="ปิด">✕</button>
+    </header>
+    <div class="sheet-body">
+      <label>รายการ<input name="title" required placeholder="เช่น ค่าอาหารเย็น"></label>
+      <div class="grid2">
+        <label>จำนวนเงิน
+          <span class="amt-row"><input type="number" name="amount" min="0" step="any" inputmode="decimal" required placeholder="0"><select name="cur" aria-label="สกุลเงิน"></select></span>
+          <span class="conv-hint" id="expConv"></span>
+        </label>
+        <label>หมวด<select name="category"></select></label>
+        <label>วัน<select name="dayId"></select></label>
+        <label id="paidByWrap">คนจ่าย<select name="paidBy"></select></label>
+      </div>
+      <div class="field" id="splitField">
+        <span class="lbl">หารกับใครบ้าง (หารเท่ากัน)</span>
+        <div id="splitBox" class="chip-checks"></div>
+      </div>
+      <p class="muted sm" id="memberHint">💡 เพิ่มชื่อคนในทริปที่แท็บ “งบ” เพื่อระบุคนจ่ายและหารค่าใช้จ่าย</p>
+      <div class="field">
+        <span class="lbl">📎 ใบเสร็จ / ไฟล์แนบ</span>
+        <div id="expFiles"></div>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" class="btn ghost danger-text" id="delExpBtn" data-action="del-expense">ลบ</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn ghost" data-action="close-dlg">ยกเลิก</button>
+      <button type="submit" class="btn primary">บันทึก</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Share dialog -->
+<dialog id="shareDlg" class="sheet">
+  <div class="sheet-inner">
+    <header class="sheet-head">
+      <h2 tabindex="-1" autofocus>👥 แชร์ทริป & ซิงก์ออนไลน์</h2>
+      <button type="button" class="icon-btn" data-action="close-dlg" aria-label="ปิด">✕</button>
+    </header>
+    <div class="sheet-body" id="shareBody"></div>
+    <footer class="sheet-foot"><span class="spacer"></span><button type="button" class="btn ghost" data-action="close-dlg">ปิด</button></footer>
+  </div>
+</dialog>
+
+<!-- File viewer -->
+<dialog id="fileDlg" class="sheet wide">
+  <div class="sheet-inner">
+    <header class="sheet-head">
+      <h2 tabindex="-1" autofocus id="fileDlgName" class="ellipsis"></h2>
+      <button type="button" class="icon-btn" data-action="close-dlg" aria-label="ปิด">✕</button>
+    </header>
+    <div class="viewer-body" id="fileDlgBody"></div>
+    <footer class="sheet-foot">
+      <button type="button" class="btn ghost danger-text" data-action="del-file">ลบไฟล์</button>
+      <span class="spacer"></span>
+      <a class="btn" id="fileDlgOpen" target="_blank" rel="noopener">เปิดแยก</a>
+      <a class="btn primary" id="fileDlgDl">ดาวน์โหลด</a>
+    </footer>
+  </div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<script src="js/core.js"></script>
+<script src="js/services.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>

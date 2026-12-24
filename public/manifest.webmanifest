@@ -1,0 +1,13 @@
+{
+  "name": "Sun Travel – วางแผนเที่ยว",
+  "short_name": "Sun Travel",
+  "description": "วางแผนทริป ปักหมุดที่เที่ยวรายวัน ดูงบประมาณ และนำทางด้วย Google Maps",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f3ee",
+  "theme_color": "#0f766e",
+  "lang": "th",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

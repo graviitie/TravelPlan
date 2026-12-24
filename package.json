@@ -1,0 +1,8 @@
+{
+  "name": "sun-travel",
+  "private": true,
+  "description": "Trip planner – static site + Netlify Functions",
+  "dependencies": {
+    "@netlify/blobs": "~10.7.13"
+  }
+}
