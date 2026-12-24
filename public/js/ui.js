@@ -21,6 +21,7 @@ function renderAll(fit = false) {
   renderTripSelect();
   updateSyncBtn();
   renderPlan();
+  renderHotels();
   renderBudget();
   renderPrep();
   renderMap(fit);
@@ -61,11 +62,16 @@ function navUrl(p, t = trip()) {
   const dest = hasLL(p) ? `${p.lat},${p.lng}` : encodeURIComponent(p.name);
   return `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=${navMode(t)}`;
 }
+/** Opens Google Maps from where you are now → places not yet visited → back to tonight's hotel. */
 function navDay(d) {
+  const t = trip();
+  const i = t.days.indexOf(d);
   const pts = d.places.filter(hasLL);
-  if (!pts.length) return toast('วันนี้ยังไม่มีหมุดให้นำทาง');
+  const night = hotelForNight(t, i);
+  const back = night && hasLL(night) ? night : null;
+  if (!pts.length && !back) return toast('วันนี้ยังไม่มีหมุดให้นำทาง');
   const notDone = pts.filter((p) => !p.done);
-  const list = notDone.length ? notDone : pts;
+  const list = [...(notDone.length ? notDone : pts), ...(back ? [back] : [])];
   const dest = list[list.length - 1];
   let wps = list.slice(0, -1);
   if (wps.length > 9) { toast('Google Maps รับจุดแวะได้สูงสุด 9 จุด — ใช้ 9 จุดแรก'); wps = wps.slice(0, 9); }
@@ -77,22 +83,27 @@ function navDay(d) {
 /* =========================================================
    PLAN
    ========================================================= */
-function dayLegs(t, d) {
-  const pinned = d.places.filter(hasLL);
-  const route = getRoute(t, d);
+/** Travel legs of day i keyed by stop id (place id, or 'he:<hotel>' for the trip back to the hotel). */
+function dayLegs(t, i) {
+  const stops = dayStops(t, i);
+  const route = getRoute(t, i);
   const legs = {};
   let total = 0;
-  pinned.forEach((p, k) => {
+  stops.forEach((s, k) => {
     if (!k) return;
+    const fromHotel = stops[k - 1].kind === 'start';
     if (route && route.legs[k - 1]) {
       const [sec, m] = route.legs[k - 1];
-      legs[p.id] = { real: true, sec, km: m / 1000 };
+      legs[s.id] = { real: true, sec, km: m / 1000, fromHotel };
       total += sec;
     } else {
-      legs[p.id] = { real: false, km: distKm(pinned[k - 1], p) };
+      legs[s.id] = { real: false, km: distKm(stops[k - 1], s), fromHotel };
     }
   });
   return { legs, total: route ? total : null };
+}
+function legText(leg, mode) {
+  return leg.real ? `${mode.icon} ${fmtDur(leg.sec)} · ${fmtDist(leg.km)}` : `↔ ${fmtDist(leg.km)} <span class="muted">(เส้นตรง)</span>`;
 }
 
 function wxHtml(t, i) {
@@ -133,7 +144,10 @@ function renderPlan() {
   t.days.forEach((d, i) => {
     const col = dayColor(i);
     const dayCost = d.places.reduce((a, p) => a + toHome(p.cost, p.cur, t), 0);
-    const { legs, total } = dayLegs(t, d);
+    const { legs, total } = dayLegs(t, i);
+    const startH = i > 0 ? hotelForNight(t, i - 1) : null;
+    const endH = hotelForNight(t, i);
+    const endLeg = endH && legs['he:' + endH.id];
     const meta = [
       dayDate(t, i), wxHtml(t, i), d.places.length ? `${d.places.length} ที่` : '',
       dayCost ? `≈ ${money(dayCost, t)}` : '', total ? `${mode.icon} รวม ${fmtDur(total)}` : '',
@@ -153,7 +167,10 @@ function renderPlan() {
           <button class="icon-btn" title="ลบวันนี้" data-action="del-day" data-day="${d.id}">🗑️</button>
         </div>
       </header>
+      ${startH ? hotelRow(t, startH, 'start') : ''}
       <ol class="place-list" data-day="${d.id}">${d.places.map((p, j) => placeCard(t, p, j, col, c.paid, legs[p.id], mode)).join('')}</ol>
+      ${endH ? hotelRow(t, endH, 'end', endLeg && (endLeg.km > 0.05 ? endLeg : null), mode)
+        : i < t.days.length - 1 ? `<button class="hotel-row missing" data-action="add-hotel" data-day="${d.id}">🏨 คืนนี้ยังไม่ได้ระบุที่พัก — <u>เพิ่มที่พัก</u></button>` : ''}
       <button class="add-place" data-action="add-place" data-day="${d.id}">+ เพิ่มที่เที่ยว</button>
     </section>`;
   });
@@ -182,6 +199,21 @@ function budgetMini(t, c) {
     </div>`;
 }
 
+function hotelRow(t, h, kind, leg = null, mode = null) {
+  return `
+    <div class="hotel-row ${kind}">
+      ${leg ? `<div class="leg">${legText(leg, mode)} <span class="muted">กลับที่พัก</span></div>` : ''}
+      <div class="hr-main">
+        <span class="hr-ic">🏨</span>
+        <div class="hr-body" data-action="focus-hotel" data-id="${h.id}">
+          <div class="hr-lbl">${kind === 'start' ? 'ออกจากที่พัก' : 'กลับที่พัก'}</div>
+          <div class="hr-name">${esc(h.name)}${!hasLL(h) ? ' <span class="warn sm">(ยังไม่ปักหมุด)</span>' : ''}</div>
+        </div>
+        ${kind === 'end' ? `<a class="btn nav sm" href="${navUrl(h, t)}" target="_blank" rel="noopener">🧭 นำทาง</a>` : ''}
+      </div>
+    </div>`;
+}
+
 function placeCard(t, p, j, col, paid, leg, mode) {
   const cat = CATS[p.category] || CATS.other;
   const isPaid = paid.has(p.id);
@@ -193,7 +225,7 @@ function placeCard(t, p, j, col, paid, leg, mode) {
     !hasLL(p) ? '<span class="warn">ยังไม่ปักหมุด</span>' : '',
   ].filter(Boolean).join(' · ');
   const legHtml = leg
-    ? `<div class="leg">${leg.real ? `${mode.icon} ${fmtDur(leg.sec)} · ${fmtDist(leg.km)}` : `↔ ${fmtDist(leg.km)} <span class="muted">(เส้นตรง)</span>`} <span class="muted">จากจุดก่อน</span></div>`
+    ? `<div class="leg">${legText(leg, mode)} <span class="muted">${leg.fromHotel ? 'จากที่พัก' : 'จากจุดก่อน'}</span></div>`
     : '';
   return `
     <li class="place ${p.done ? 'done' : ''}" data-id="${p.id}">
@@ -241,6 +273,69 @@ function syncOrderFromDOM() {
 }
 
 /* =========================================================
+   HOTELS
+   ========================================================= */
+function dayLabelAt(t, idx) {
+  const date = dayDate(t, idx, { weekday: 'short', day: 'numeric', month: 'short' });
+  const name = idx < t.days.length ? `วันที่ ${idx + 1}` : '';
+  return [name, date].filter(Boolean).join(' · ') || `วันที่ ${idx + 1}`;
+}
+
+function renderHotels() {
+  const t = trip();
+  const c = calc(t);
+  const n = nightsCount(t);
+  const hotels = [...t.hotels].sort((a, b) => hotelStartIdx(t, a) - hotelStartIdx(t, b));
+  const nights = Array.from({ length: n }, (_, k) => {
+    const h = hotelForNight(t, k);
+    const overlap = t.hotels.filter((x) => { const s = hotelStartIdx(t, x); return s > -1 && k >= s && k < s + hotelNights(x); }).length > 1;
+    return `<li class="${h ? '' : 'none'}">
+      <span class="nt">คืนที่ ${k + 1}${t.startDate ? ` <span class="muted">${dayDate(t, k, { day: 'numeric', month: 'short' })}</span>` : ''}</span>
+      ${h ? `<span class="nh" data-action="focus-hotel" data-id="${h.id}">🏨 ${esc(h.name)}${overlap ? ' <span class="warn">⚠️ จองซ้อน</span>' : ''}</span>`
+        : `<button class="link" data-action="add-hotel" data-day="${t.days[k].id}">+ ยังไม่มีที่พัก</button>`}
+    </li>`;
+  }).join('');
+  const missing = Array.from({ length: n }, (_, k) => k).filter((k) => !hotelForNight(t, k)).length;
+
+  $('#view-hotel').innerHTML = `
+    <div class="card">
+      <div class="card-head"><h2>🛏️ นอนที่ไหนแต่ละคืน</h2><span class="muted sm">${n - missing}/${n} คืน</span></div>
+      ${n ? `<ul class="nights">${nights}</ul>` : '<div class="muted sm">ทริปวันเดียว ไม่ต้องค้างคืน</div>'}
+      ${missing ? `<div class="muted sm" style="margin-top:6px">⚠️ ยังขาดที่พัก ${missing} คืน</div>` : ''}
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>🏨 ที่พักในทริปนี้</h2><button class="btn primary sm" data-action="add-hotel">+ เพิ่มที่พัก</button></div>
+      ${hotels.length ? hotels.map((h) => hotelCard(t, h, c)).join('') : '<div class="muted sm">ยังไม่มีที่พัก — เพิ่มแล้วแผนแต่ละวันจะคำนวณเวลาเดินทางออกจาก/กลับที่พักให้อัตโนมัติ</div>'}
+    </div>`;
+}
+
+function hotelCard(t, h, c) {
+  const s = hotelStartIdx(t, h);
+  const nn = hotelNights(h);
+  const paidE = c.paidH.get(h.id);
+  const nFiles = t.files.filter((f) => f.ownerType === 'hotel' && f.ownerId === h.id).length;
+  const per = +h.cost && nn > 1 ? ` <span class="muted">(${moneyAny(h.cost / nn, h.cur, t)}/คืน)</span>` : '';
+  return `
+    <div class="hotel-card">
+      <div class="hc-body" data-action="focus-hotel" data-id="${h.id}">
+        <div class="hc-name">🏨 ${esc(h.name)}</div>
+        <div class="hc-dates">
+          <span><b>เช็กอิน</b> ${s > -1 ? dayLabelAt(t, s) : '—'}</span>
+          <span><b>${nn} คืน</b></span>
+          <span><b>เช็กเอาต์</b> ${s > -1 ? dayLabelAt(t, s + nn) : '—'}</span>
+        </div>
+        <div class="sm">${+h.cost ? (paidE ? `<span class="paid">✓ จ่ายแล้ว ${moneyAny(paidE.amount, paidE.cur, t)}</span>` : `≈ ${moneyAny(h.cost, h.cur, t)}${per}`) : '<span class="muted">ยังไม่ใส่ราคา</span>'}${nFiles ? ` · 📎 ${nFiles}` : ''}${!hasLL(h) ? ' · <span class="warn">ยังไม่ปักหมุด</span>' : ''}</div>
+        ${h.note ? `<div class="place-note">${esc(h.note)}</div>` : ''}
+      </div>
+      <div class="hc-actions">
+        <a class="btn nav sm" href="${navUrl(h, t)}" target="_blank" rel="noopener">🧭 นำทาง</a>
+        <button class="icon-btn sm" title="บันทึกจ่ายจริง" data-action="pay-hotel" data-id="${h.id}">💸</button>
+        <button class="icon-btn sm" title="แก้ไข / แนบใบจอง" data-action="edit-hotel" data-id="${h.id}">✏️</button>
+      </div>
+    </div>`;
+}
+
+/* =========================================================
    BUDGET
    ========================================================= */
 function renderBudget() {
@@ -254,7 +349,7 @@ function renderBudget() {
     .map((k) => ({ label: `${CATS[k].icon} ${CATS[k].label}`, s: c.catSpent[k] || 0, p: c.catPend[k] || 0 }))
     .filter((r) => r.s || r.p);
   const dayRows = t.days.map((d, i) => ({ label: `วัน ${i + 1}`, color: dayColor(i), s: c.daySpent[d.id] || 0, p: c.dayPend[d.id] || 0 }));
-  if (c.daySpent._) dayRows.push({ label: 'ไม่ระบุวัน', color: '#9ca3af', s: c.daySpent._, p: 0 });
+  if (c.daySpent._ || c.dayPend._) dayRows.push({ label: 'ไม่ระบุวัน', color: '#9ca3af', s: c.daySpent._ || 0, p: c.dayPend._ || 0 });
   const max = (rows) => Math.max(1, ...rows.map((r) => r.s + r.p));
 
   const exps = t.expenses.filter((e) => e.kind !== 'settle').sort((a, b2) => (b2.createdAt || 0) - (a.createdAt || 0));
@@ -372,6 +467,7 @@ function splitCard(t) {
 function ownerLabel(t, f) {
   if (f.ownerType === 'place') { const r = findPlace(f.ownerId, t); return r ? `📍 ${r.p.name}` : ''; }
   if (f.ownerType === 'expense') { const e = t.expenses.find((x) => x.id === f.ownerId); return e ? `💸 ${e.title}` : ''; }
+  if (f.ownerType === 'hotel') { const h = findHotel(f.ownerId, t); return h ? `🏨 ${h.name}` : ''; }
   return '';
 }
 function filesHtml(t, list, add = null, showOwner = false) {
@@ -532,28 +628,58 @@ function popupHtml(t, p, i, j) {
     </div></div>`;
 }
 
+function hotelIcon() {
+  return L.divIcon({
+    className: 'pin-wrap',
+    html: '<div class="pin hotel"><span>🏨</span></div>',
+    iconSize: [34, 34], iconAnchor: [17, 40], popupAnchor: [0, -36],
+  });
+}
+function hotelPopupHtml(t, h) {
+  const s = hotelStartIdx(t, h);
+  const nn = hotelNights(h);
+  return `<div class="pop">
+    <div class="pop-day" style="color:#334155">🏨 ที่พัก · ${nn} คืน${s > -1 ? ` · เช็กอินวันที่ ${s + 1}` : ''}</div>
+    <div class="pop-name">${esc(h.name)}</div>
+    ${h.note ? `<div class="pop-note">${esc(h.note)}</div>` : ''}
+    <div class="pop-actions">
+      <a class="btn nav sm" href="${navUrl(h, t)}" target="_blank" rel="noopener">🧭 นำทาง</a>
+      <button class="btn ghost sm" data-action="edit-hotel" data-id="${h.id}">แก้ไข</button>
+    </div></div>`;
+}
+
 function renderMap(fit = false) {
   const t = trip();
-  const sig = JSON.stringify([t.id, ui.mapFilter, t.travelMode, t.days.map((d) => [d.id, d.title, d.places.map((p) => [p.id, p.lat, p.lng, p.done, p.name, p.time, p.note]), !!getRoute(t, d)])]);
+  const sig = JSON.stringify([t.id, ui.mapFilter, t.travelMode,
+    t.days.map((d, i) => [d.id, d.title, d.places.map((p) => [p.id, p.lat, p.lng, p.done, p.name, p.time, p.note]), !!getRoute(t, i)]),
+    t.hotels.map((h) => [h.id, h.name, h.lat, h.lng, h.dayId, h.nights, h.note])]);
   if (sig !== lastMapSig) {
     lastMapSig = sig;
     layer.clearLayers();
     markers = {};
+    const shownHotels = new Set();
     t.days.forEach((d, i) => {
       if (ui.mapFilter !== 'all' && ui.mapFilter !== d.id) return;
       const col = dayColor(i);
-      const line = [];
       d.places.forEach((p, j) => {
         if (!hasLL(p)) return;
         const m = L.marker([p.lat, p.lng], { icon: pinIcon(col, j + 1, p.done), riseOnHover: true })
           .bindPopup(popupHtml(t, p, i, j), { maxWidth: 260 });
         m.addTo(layer);
         markers[p.id] = m;
-        line.push([p.lat, p.lng]);
       });
-      const route = getRoute(t, d);
+      const stops = dayStops(t, i);
+      stops.forEach((s) => { if (s.hotel) shownHotels.add(s.hotel.id); });
+      const route = getRoute(t, i);
       if (route) L.polyline(route.geom, { color: col, weight: 4, opacity: 0.75 }).addTo(layer);
-      else if (line.length > 1) L.polyline(line, { color: col, weight: 3, opacity: 0.7, dashArray: '6 8' }).addTo(layer);
+      else if (stops.length > 1) L.polyline(stops.map((s) => [s.lat, s.lng]), { color: col, weight: 3, opacity: 0.7, dashArray: '6 8' }).addTo(layer);
+    });
+    t.hotels.forEach((h) => {
+      if (!hasLL(h) || (ui.mapFilter !== 'all' && !shownHotels.has(h.id))) return;
+      const m = L.marker([h.lat, h.lng], { icon: hotelIcon(), zIndexOffset: 500, riseOnHover: true })
+        .bindPopup(hotelPopupHtml(t, h), { maxWidth: 260 });
+      m.addTo(layer);
+      markers['h:' + h.id] = m;
     });
     renderDayFilter();
   }
@@ -590,6 +716,20 @@ function focusPlace(id) {
   }, 80);
 }
 
+function focusHotel(id) {
+  const h = findHotel(id);
+  if (!h) return;
+  if (!hasLL(h)) { toast('ที่พักนี้ยังไม่ได้ปักหมุด — กด ✏️ เพื่อปักหมุด'); return; }
+  if (ui.mapFilter !== 'all') { ui.mapFilter = 'all'; renderMap(); }
+  ui.needFit = false;
+  if (!isDesktop()) setView('map');
+  setTimeout(() => {
+    map.invalidateSize();
+    map.setView([h.lat, h.lng], Math.max(map.getZoom(), 15));
+    if (markers['h:' + id]) markers['h:' + id].openPopup();
+  }, 80);
+}
+
 function locateMe(onOk) {
   if (!navigator.geolocation) return toast('อุปกรณ์นี้ไม่รองรับการหาตำแหน่ง');
   toast('กำลังหาตำแหน่ง…');
@@ -617,23 +757,60 @@ function setView(v) {
 /* =========================================================
    PLACE DIALOG
    ========================================================= */
-let editingPlaceId = null, placeDraftId = null, placeSaved = false;
+let editingPlaceId = null, placeDraftId = null, placeSaved = false, dlgKind = 'place';
 let pick = null, pickMap = null, pickMarker = null;
 let searchResults = [];
 
-function openPlaceDialog({ id = null, dayId = null } = {}) {
+/** The place dialog doubles as the hotel dialog (kind = 'hotel'). */
+function openPlaceDialog({ id = null, dayId = null, kind = 'place' } = {}) {
   const t = trip();
   const f = $('#placeForm');
   const F = f.elements;
   f.reset();
+  dlgKind = kind;
+  f.dataset.kind = kind;
   $('#locQuery').value = '';
   $('#locResults').innerHTML = '';
   F.dayId.innerHTML = t.days.map((d, i) => `<option value="${d.id}">วันที่ ${i + 1}${d.title ? ' – ' + esc(d.title) : ''}</option>`).join('');
+  F.hDay.innerHTML = t.days.map((d, i) => `<option value="${d.id}">${dayLabelAt(t, i)}</option>`).join('');
   F.category.innerHTML = catOptions();
   editingPlaceId = id;
   placeDraftId = id || uid();
   placeSaved = false;
   let cur = t.localCurrency || t.currency;
+  $('#nameLbl').textContent = kind === 'hotel' ? 'ชื่อที่พัก' : 'ชื่อสถานที่';
+  $('#costLbl').textContent = kind === 'hotel' ? 'ราคาที่พักรวมทุกคืน' : 'ค่าใช้จ่ายประมาณ';
+  F.pname.placeholder = kind === 'hotel' ? 'เช่น โรงแรม ABC นิมมาน' : 'เช่น วัดพระธาตุดอยสุเทพ';
+  if (kind === 'hotel') {
+    $('#placeDlgTitle').textContent = id ? 'แก้ไขที่พัก' : 'เพิ่มที่พัก';
+    $('#delPlaceBtn').hidden = !id;
+    const h = id && findHotel(id, t);
+    if (h) {
+      F.pname.value = h.name;
+      F.hDay.value = findDay(h.dayId, t) ? h.dayId : t.days[0].id;
+      F.nights.value = hotelNights(h);
+      F.cost.value = +h.cost ? h.cost : '';
+      F.note.value = h.note || '';
+      cur = h.cur || t.currency;
+      pick = hasLL(h) ? { lat: h.lat, lng: h.lng } : null;
+    } else {
+      // default: first night without a hotel (or the requested day), covering the following free nights
+      const n = nightsCount(t);
+      let s = dayId ? t.days.findIndex((d) => d.id === dayId) : -1;
+      if (s < 0) { s = 0; while (s < n && hotelForNight(t, s)) s++; if (s >= n) s = 0; }
+      let len = 1;
+      while (s + len < n && !hotelForNight(t, s + len)) len++;
+      F.hDay.value = t.days[s].id;
+      F.nights.value = len;
+      pick = null;
+    }
+    F.cur.innerHTML = tripCurOptions(t, cur);
+    renderPlaceFiles();
+    updateConvHint('placeForm', 'cost', 'placeConv');
+    $('#placeDlg').showModal();
+    setTimeout(() => { ensurePickMap(); pickMap.invalidateSize(); refreshPick({ initial: true }); }, 60);
+    return;
+  }
   if (id) {
     const { p, d } = findPlace(id);
     F.pname.value = p.name;
@@ -664,7 +841,7 @@ function openPlaceDialog({ id = null, dayId = null } = {}) {
 function renderPlaceFiles() {
   const t = trip();
   const box = $('#placeFiles');
-  box.innerHTML = filesHtml(t, t.files.filter((f) => f.ownerId === placeDraftId), { type: 'place', id: placeDraftId });
+  box.innerHTML = filesHtml(t, t.files.filter((f) => f.ownerId === placeDraftId), { type: dlgKind, id: placeDraftId });
   hydrateThumbs(box);
 }
 
@@ -786,7 +963,8 @@ function savePlace() {
   const t = trip();
   const F = $('#placeForm').elements;
   const name = F.pname.value.trim();
-  if (!name) { F.pname.focus(); return toast('กรุณาใส่ชื่อสถานที่'); }
+  if (!name) { F.pname.focus(); return toast(dlgKind === 'hotel' ? 'กรุณาใส่ชื่อที่พัก' : 'กรุณาใส่ชื่อสถานที่'); }
+  if (dlgKind === 'hotel') return saveHotel(t, F, name);
   const targetDay = findDay(F.dayId.value, t) || t.days[0];
   let p;
   if (editingPlaceId) {
@@ -817,6 +995,27 @@ function savePlace() {
     map.setView([p.lat, p.lng], Math.max(map.getZoom(), 14));
   }
   toast(editingPlaceId ? 'บันทึกแล้ว' : 'เพิ่มที่เที่ยวแล้ว');
+}
+
+function saveHotel(t, F, name) {
+  let h = editingPlaceId && findHotel(editingPlaceId, t);
+  if (!h) { h = { id: placeDraftId }; t.hotels.push(h); }
+  Object.assign(h, {
+    name,
+    dayId: F.hDay.value,
+    nights: Math.max(1, Math.min(60, parseInt(F.nights.value, 10) || 1)),
+    cost: F.cost.value ? Math.max(0, +F.cost.value) : 0,
+    cur: F.cur.value,
+    note: F.note.value.trim(),
+    lat: pick ? pick.lat : null,
+    lng: pick ? pick.lng : null,
+  });
+  placeSaved = true;
+  save();
+  $('#placeDlg').close();
+  renderAll();
+  if (hasLL(h) && isDesktop()) map.setView([h.lat, h.lng], Math.max(map.getZoom(), 14));
+  toast(editingPlaceId ? 'บันทึกที่พักแล้ว' : 'เพิ่มที่พักแล้ว 🏨');
 }
 
 /* =========================================================
@@ -878,6 +1077,7 @@ function saveTrip() {
       removed.forEach((d) => { last.places.push(...d.places); });
       const removedIds = new Set(removed.map((d) => d.id));
       t.expenses.forEach((e) => { if (removedIds.has(e.dayId)) e.dayId = last.id; });
+      rehomeHotels(t, removedIds, last.id);
       t.days = t.days.slice(0, nDays);
       if (removedIds.has(ui.mapFilter)) ui.mapFilter = 'all';
     }
@@ -904,7 +1104,7 @@ function saveTrip() {
 /* =========================================================
    EXPENSE DIALOG
    ========================================================= */
-let editingExpId = null, expDraftId = null, expSaved = false, expPlaceId = null;
+let editingExpId = null, expDraftId = null, expSaved = false, expPlaceId = null, expHotelId = null;
 function openExpenseDialog({ id = null, prefill = null } = {}) {
   const t = trip();
   const f = $('#expForm');
@@ -919,6 +1119,7 @@ function openExpenseDialog({ id = null, prefill = null } = {}) {
   expSaved = false;
   const e = id ? t.expenses.find((x) => x.id === id) : prefill;
   expPlaceId = (e && e.placeId) || null;
+  expHotelId = (e && e.hotelId) || null;
   F.cur.innerHTML = tripCurOptions(t, e && e.cur ? e.cur : (t.localCurrency || t.currency));
   if (e) {
     F.title.value = e.title || '';
@@ -960,7 +1161,7 @@ function saveExpense() {
   if (t.members.length >= 2 && F.paidBy.value && !split.length) return toast('เลือกคนที่หารอย่างน้อย 1 คน');
   const data = {
     title, amount, cur: F.cur.value, category: F.category.value, dayId: F.dayId.value,
-    placeId: expPlaceId, paidBy: F.paidBy.value, split,
+    placeId: expPlaceId, hotelId: expHotelId, paidBy: F.paidBy.value, split,
   };
   if (data.paidBy) ui.lastPayer = data.paidBy;
   const existing = editingExpId && t.expenses.find((x) => x.id === editingExpId);
@@ -1107,6 +1308,8 @@ function handleAction(el, ev) {
       const n = day.places.length;
       if (n && !confirm(`ลบวันนี้พร้อมที่เที่ยว ${n} แห่ง?`)) break;
       day.places.forEach((p) => deleteFilesOf(p.id));
+      const di = t.days.indexOf(day);
+      rehomeHotels(t, new Set([day.id]), (t.days[di - 1] || t.days[di + 1]).id);
       t.days = t.days.filter((d) => d.id !== day.id);
       t.expenses.forEach((e) => { if (e.dayId === day.id) e.dayId = ''; });
       if (ui.mapFilter === day.id) ui.mapFilter = 'all';
@@ -1124,7 +1327,27 @@ function handleAction(el, ev) {
 
     case 'add-place': openPlaceDialog({ dayId: day && day.id }); break;
     case 'edit-place': map.closePopup(); openPlaceDialog({ id }); break;
+    case 'add-hotel': openPlaceDialog({ kind: 'hotel', dayId: day && day.id }); break;
+    case 'edit-hotel': map.closePopup(); openPlaceDialog({ kind: 'hotel', id }); break;
+    case 'focus-hotel': focusHotel(id); break;
+    case 'pay-hotel': {
+      const h = findHotel(id, t);
+      const existing = t.expenses.find((e) => e.hotelId === id);
+      if (existing) openExpenseDialog({ id: existing.id });
+      else openExpenseDialog({ prefill: { title: `ที่พัก: ${h.name}`, amount: h.cost || '', cur: h.cur, category: 'hotel', dayId: h.dayId, hotelId: id } });
+      break;
+    }
     case 'del-place': {
+      if (dlgKind === 'hotel') {
+        const h = findHotel(editingPlaceId, t);
+        if (!h || !confirm(`ลบที่พัก “${h.name}”?`)) break;
+        t.hotels = t.hotels.filter((x) => x.id !== h.id);
+        deleteFilesOf(h.id);
+        t.expenses.forEach((e) => { if (e.hotelId === h.id) e.hotelId = null; });
+        placeSaved = true;
+        save(); $('#placeDlg').close(); renderAll(); toast('ลบที่พักแล้ว');
+        break;
+      }
       const r = findPlace(editingPlaceId, t);
       if (!r || !confirm(`ลบ “${r.p.name}”?`)) break;
       r.d.places.splice(r.pi, 1);
@@ -1337,7 +1560,7 @@ renderAll(true);
     setView('plan');
     joinTrip(decodeURIComponent(h.slice(5)));
   } else {
-    setView(['plan', 'map', 'budget', 'check'].includes(h) ? h : 'plan');
+    setView(['plan', 'map', 'hotel', 'budget', 'check'].includes(h) ? h : 'plan');
   }
 })();
 state.trips.forEach((t) => { if (t.cloud) syncTrip(t.id); });

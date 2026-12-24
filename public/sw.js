@@ -1,5 +1,5 @@
 // Simple network-first service worker: app works offline with the last loaded version.
-const CACHE = 'suntravel-v2';
+const CACHE = 'suntravel-v3';
 const SHELL = ['/', '/index.html', '/styles.css', '/js/core.js', '/js/services.js', '/js/sync.js', '/js/ui.js', '/manifest.webmanifest', '/icon.svg'];
 const CACHEABLE_HOSTS = ['unpkg.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 

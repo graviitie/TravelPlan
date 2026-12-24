@@ -133,15 +133,16 @@ const rtFailed = new Map();
 let rtRunning = false;
 
 const routeKey = (mode, pts) => mode + '|' + pts.map((p) => `${(+p.lat).toFixed(5)},${(+p.lng).toFixed(5)}`).join(';');
-function getRoute(t, d) {
-  const pts = d.places.filter(hasLL);
+/** Route for day index i, including the trip from / back to the hotel. */
+function getRoute(t, i) {
+  const pts = dayStops(t, i);
   if (pts.length < 2) return null;
   return rtCache[routeKey(t.travelMode || 'car', pts)] || null;
 }
 function ensureRoutes(t = trip()) {
   const mode = t.travelMode || 'car';
-  t.days.forEach((d) => {
-    const pts = d.places.filter(hasLL);
+  t.days.forEach((d, i) => {
+    const pts = dayStops(t, i);
     if (pts.length < 2 || pts.length > 60) return;
     const k = routeKey(mode, pts);
     if (rtCache[k] || rtQueue.some((q) => q.k === k) || Date.now() - (rtFailed.get(k) || 0) < 5 * 60e3) return;

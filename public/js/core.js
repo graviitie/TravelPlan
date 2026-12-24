@@ -81,7 +81,7 @@ function toast(msg) {
 }
 
 /* ---------- trip model ---------- */
-const LISTS = ['expenses', 'checklist', 'members', 'files'];
+const LISTS = ['expenses', 'checklist', 'members', 'files', 'hotels'];
 const META = ['name', 'startDate', 'budget', 'people', 'currency', 'localCurrency', 'rateManual', 'travelMode'];
 
 function newTrip(name = 'ทริปใหม่', days = 3) {
@@ -89,8 +89,38 @@ function newTrip(name = 'ทริปใหม่', days = 3) {
     id: uid(), name, startDate: '', budget: 0, people: 1,
     currency: 'THB', localCurrency: '', rateManual: 0, travelMode: 'car', metaU: 0,
     days: Array.from({ length: days }, () => ({ id: uid(), title: '', places: [] })),
-    expenses: [], checklist: [], members: [], files: [], tomb: {}, cloud: null,
+    expenses: [], checklist: [], members: [], files: [], hotels: [], tomb: {}, cloud: null,
   };
+}
+
+/* ---------- hotels ----------
+   hotel = { id, name, lat, lng, dayId (check-in day), nights, cost, cur, note }
+   Night n = the night after day n. */
+const hotelStartIdx = (t, h) => t.days.findIndex((d) => d.id === h.dayId);
+const hotelNights = (h) => Math.max(1, parseInt(h.nights, 10) || 1);
+function hotelForNight(t, n) {
+  return t.hotels.find((h) => {
+    const s = hotelStartIdx(t, h);
+    return s > -1 && n >= s && n < s + hotelNights(h);
+  }) || null;
+}
+const nightsCount = (t) => Math.max(0, t.days.length - 1);
+const findHotel = (id, t = trip()) => t.hotels.find((h) => h.id === id);
+
+/** Ordered stops of a day: hotel you woke up at → pinned places → hotel you sleep at. */
+function dayStops(t, i) {
+  const stops = [];
+  const sh = i > 0 ? hotelForNight(t, i - 1) : null;
+  if (sh && hasLL(sh)) stops.push({ id: 'hs:' + sh.id, lat: sh.lat, lng: sh.lng, hotel: sh, kind: 'start' });
+  t.days[i].places.filter(hasLL).forEach((p) => stops.push({ id: p.id, lat: p.lat, lng: p.lng, place: p, kind: 'place' }));
+  const eh = hotelForNight(t, i);
+  if (eh && hasLL(eh)) stops.push({ id: 'he:' + eh.id, lat: eh.lat, lng: eh.lng, hotel: eh, kind: 'end' });
+  return stops;
+}
+
+/** Move hotels whose check-in day was removed to another day. */
+function rehomeHotels(t, removedIds, targetDayId) {
+  t.hotels.forEach((h) => { if (removedIds.has(h.dayId)) h.dayId = targetDayId; });
 }
 
 function normalizeTrip(t) {
@@ -141,8 +171,10 @@ function seed() {
     P('น้ำตกวชิรธาร', 18.5427, 98.5944, 'attraction', '13:30', 0),
     P('สนามบินเชียงใหม่', 18.7668, 98.9626, 'transport', '18:00', 0, 'คืนรถ'),
   ];
+  const hotel = { id: uid(), name: 'โรงแรมย่านประตูท่าแพ (ตัวอย่าง)', lat: 18.7883, lng: 98.9921, dayId: t.days[0].id, nights: 2, cost: 2400, cur: 'THB', note: 'เช็กอิน 14:00 / เช็กเอาต์ 12:00' };
+  t.hotels = [hotel];
   t.expenses = [
-    { id: uid(), title: 'ที่พัก 2 คืน', amount: 2400, cur: 'THB', category: 'hotel', dayId: '', paidBy: me.id, split: [], createdAt: Date.now() },
+    { id: uid(), title: 'ที่พัก: ' + hotel.name, amount: 2400, cur: 'THB', category: 'hotel', dayId: t.days[0].id, hotelId: hotel.id, paidBy: me.id, split: [], createdAt: Date.now() },
     { id: uid(), title: 'เช่ารถ 3 วัน', amount: 2700, cur: 'THB', category: 'transport', dayId: '', paidBy: friend.id, split: [], createdAt: Date.now() + 1 },
   ];
   t.checklist = CHECK_PRESET.slice(0, 6).map((text) => ({ id: uid(), text, done: false }));
@@ -354,6 +386,15 @@ function calc(t = trip()) {
     catPend[k] = (catPend[k] || 0) + c;
     dayPend[d.id] = (dayPend[d.id] || 0) + c;
   }));
+  const paidH = new Map(exp.filter((e) => e.hotelId).map((e) => [e.hotelId, e]));
+  t.hotels.forEach((h) => {
+    if (!+h.cost || paidH.has(h.id)) return;
+    const c = conv(h.cost, h.cur);
+    pending += c;
+    catPend.hotel = (catPend.hotel || 0) + c;
+    const dk = h.dayId && findDay(h.dayId, t) ? h.dayId : '_';
+    dayPend[dk] = (dayPend[dk] || 0) + c;
+  });
   exp.forEach((e) => {
     const a = conv(e.amount, e.cur);
     spent += a;
@@ -362,7 +403,7 @@ function calc(t = trip()) {
     const dk = e.dayId && findDay(e.dayId, t) ? e.dayId : '_';
     daySpent[dk] = (daySpent[dk] || 0) + a;
   });
-  return { paid, spent, pending, projected: spent + pending, catPend, dayPend, catSpent, daySpent, missing };
+  return { paid, paidH, spent, pending, projected: spent + pending, catPend, dayPend, catSpent, daySpent, missing };
 }
 
 /** Splitwise-style balances + minimal transfers (in home currency). */

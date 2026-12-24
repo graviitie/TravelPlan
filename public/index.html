@@ -41,10 +41,12 @@
   <section class="panel" id="panel">
     <nav class="top-tabs">
       <button data-action="view" data-view="plan" class="active">🗓️ แผนเที่ยว</button>
-      <button data-action="view" data-view="budget">💰 งบ & หารเงิน</button>
+      <button data-action="view" data-view="hotel">🏨 ที่พัก</button>
+      <button data-action="view" data-view="budget">💰 งบ</button>
       <button data-action="view" data-view="check">🎒 เตรียมตัว</button>
     </nav>
     <div id="view-plan" class="view"></div>
+    <div id="view-hotel" class="view"></div>
     <div id="view-budget" class="view"></div>
     <div id="view-check" class="view"></div>
   </section>
@@ -62,6 +64,7 @@
 <nav class="bottom-nav">
   <button data-action="view" data-view="plan" class="active"><span class="ic">🗓️</span>แผนเที่ยว</button>
   <button data-action="view" data-view="map"><span class="ic">🗺️</span>แผนที่</button>
+  <button data-action="view" data-view="hotel"><span class="ic">🏨</span>ที่พัก</button>
   <button data-action="view" data-view="budget"><span class="ic">💰</span>งบ</button>
   <button data-action="view" data-view="check"><span class="ic">🎒</span>เตรียมตัว</button>
 </nav>
@@ -74,7 +77,7 @@
       <button type="button" class="icon-btn" data-action="close-dlg" aria-label="ปิด">✕</button>
     </header>
     <div class="sheet-body">
-      <label>ชื่อสถานที่
+      <label><span id="nameLbl">ชื่อสถานที่</span>
         <input name="pname" required placeholder="เช่น วัดพระธาตุดอยสุเทพ" autocomplete="off">
       </label>
 
@@ -95,10 +98,12 @@
       </div>
 
       <div class="grid2">
-        <label>วัน<select name="dayId"></select></label>
-        <label>เวลา<input type="time" name="time"></label>
-        <label>หมวด<select name="category"></select></label>
-        <label>ค่าใช้จ่ายประมาณ
+        <label class="place-only">วัน<select name="dayId"></select></label>
+        <label class="place-only">เวลา<input type="time" name="time"></label>
+        <label class="place-only">หมวด<select name="category"></select></label>
+        <label class="hotel-only">เช็กอินวัน<select name="hDay"></select></label>
+        <label class="hotel-only">จำนวนคืน<input type="number" name="nights" min="1" max="60" value="1" inputmode="numeric"></label>
+        <label><span id="costLbl">ค่าใช้จ่ายประมาณ</span>
           <span class="amt-row"><input type="number" name="cost" min="0" step="any" inputmode="decimal" placeholder="0"><select name="cur" aria-label="สกุลเงิน"></select></span>
           <span class="conv-hint" id="placeConv"></span>
         </label>
